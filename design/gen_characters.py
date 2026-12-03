@@ -180,12 +180,10 @@ def draw_eye(cx, cy, open_=1.0, look=0.0, female=False, child=False, side="both"
 
 def draw_brow(cx, cy, mood="neutral", color="#26211e", wide=20):
     if mood == "anger":
-        d = f"M{cx - wide:.1f} {cy - 6:.1f} Q{cx:.1f} {cy + 4:.1f} {cx + wide:.1f} {cy - 8:.1f}"
-        # angled down toward center — flip per side
         if cx < 220:
-            d = f"M{cx - wide:.1f} {cy - 8:.1f} Q{cx:.1f} {cy + 4:.1f} {cx + wide:.1f} {cy - 4:.1f}"
+            d = f"M{cx - wide:.1f} {cy - 9:.1f} Q{cx:.1f} {cy + 6:.1f} {cx + wide:.1f} {cy - 3:.1f}"
         else:
-            d = f"M{cx - wide:.1f} {cy - 4:.1f} Q{cx:.1f} {cy + 4:.1f} {cx + wide:.1f} {cy - 8:.1f}"
+            d = f"M{cx - wide:.1f} {cy - 3:.1f} Q{cx:.1f} {cy + 6:.1f} {cx + wide:.1f} {cy - 9:.1f}"
     elif mood == "sad":
         if cx < 220:
             d = f"M{cx - wide:.1f} {cy + 2:.1f} Q{cx:.1f} {cy - 6:.1f} {cx + wide:.1f} {cy - 8:.1f}"
@@ -263,9 +261,12 @@ def draw_blush(cx, cy, skin_shade, female=True, child=False):
 
 
 def draw_tears(cx, cy):
+    # larger, clearer tears rolling below each eye
     return (
-        f'<path d="M{cx - 30:.1f} {cy + 12:.1f} q-3 8 0 12 q3 -4 0 -12" fill="#7eb8d8" stroke="{INK}" stroke-width="1.2"/>'
-        f'<path d="M{cx + 30:.1f} {cy + 12:.1f} q-3 8 0 12 q3 -4 0 -12" fill="#7eb8d8" stroke="{INK}" stroke-width="1.2"/>'
+        f'<path d="M{cx - 32:.1f} {cy + 14:.1f} q-5 12 0 18 q5 -6 0 -18" fill="#7eb8d8" stroke="{INK}" stroke-width="1.4"/>'
+        f'<path d="M{cx + 32:.1f} {cy + 14:.1f} q-5 12 0 18 q5 -6 0 -18" fill="#7eb8d8" stroke="{INK}" stroke-width="1.4"/>'
+        f'<ellipse cx="{cx - 30:.1f}" cy="{cy + 36:.1f}" rx="4" ry="5" fill="#7eb8d8" stroke="{INK}" stroke-width="1.2"/>'
+        f'<ellipse cx="{cx + 34:.1f}" cy="{cy + 36:.1f}" rx="4" ry="5" fill="#7eb8d8" stroke="{INK}" stroke-width="1.2"/>'
     )
 
 
@@ -749,7 +750,7 @@ def draw_head(ch, view="front", expr="neutral"):
         g.append(draw_brow(cx - 34 + dx, eye_y - 36, mood, ch["brow"], 20))
         g.append(draw_brow(cx + 30 + dx, eye_y - 36, mood, ch["brow"], 18))
     else:
-        # wide-open for surprise
+        # wide-open for surprise; elderly slightly smaller lids
         open_ = 1.0
         if mood == "surprise":
             open_ = 1.35
@@ -759,6 +760,8 @@ def draw_head(ch, view="front", expr="neutral"):
             open_ = 0.85
         elif mood == "anger":
             open_ = 0.8
+        if ch["wrinkles"] and mood not in ("surprise", "sad"):
+            open_ *= 0.82
         g.append(draw_eye(cx - 34, eye_y, open_, female=ch["lashes"], child=ch["child"]))
         g.append(draw_eye(cx + 34, eye_y, open_, female=ch["lashes"], child=ch["child"]))
         bm = mood if mood in ("anger", "sad", "surprise", "love") else "neutral"
