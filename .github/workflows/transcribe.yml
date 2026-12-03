@@ -3,7 +3,7 @@ name: Transcribe narration
 on:
   push:
     paths:
-      - "media/Narration.mp3"
+      - "public/media/Narration.mp3"
       - "scripts/transcribe.py"
       - ".github/workflows/transcribe.yml"
   workflow_dispatch:
@@ -33,7 +33,7 @@ jobs:
         run: pip install --quiet -r requirements.txt
 
       - name: Transcribe with timestamps
-        run: python scripts/transcribe.py media/Narration.mp3
+        run: python scripts/transcribe.py public/media/Narration.mp3
 
       - name: Commit transcription
         run: |

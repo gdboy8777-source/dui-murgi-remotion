@@ -1,0 +1,19 @@
+import React from "react";
+import { Composition } from "remotion";
+import { Showreel } from "./Showreel";
+import { SHOWREEL_FRAMES, FPS } from "./timeline";
+
+export const RemotionRoot: React.FC = () => {
+  return (
+    <>
+      <Composition
+        id="Showreel"
+        component={Showreel}
+        durationInFrames={SHOWREEL_FRAMES}
+        fps={FPS}
+        width={1920}
+        height={1080}
+      />
+    </>
+  );
+};

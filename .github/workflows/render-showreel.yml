@@ -1,0 +1,34 @@
+name: Render showreel
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: render-showreel
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Render Showreel (first 60s)
+        run: npx remotion render src/index.ts Showreel out/showreel.mp4 --codec h264
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: showreel
+          path: out/showreel.mp4
+          retention-days: 30
