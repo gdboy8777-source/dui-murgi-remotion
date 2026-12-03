@@ -12,11 +12,8 @@ Outputs:
   script/narration.json  - segments + words, machine-readable timing source
   script/narration.srt   - subtitle view for human review
 """
-import io
 import json
-import subprocess
 import sys
-import wave
 from pathlib import Path
 
 import numpy as np
@@ -36,22 +33,38 @@ def ts_srt(t: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def _frames(result):
+    """Normalize AudioResampler.resample() output across PyAV versions."""
+    if result is None:
+        return []
+    if isinstance(result, tuple):  # very old API: (frames, _)
+        result = result[0]
+    return list(result)
+
+
 def load_audio(path: str) -> np.ndarray:
-    out = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1",
-         "-ar", str(SR), "-"],
-        capture_output=True, check=True,
-    ).stdout
-    return np.frombuffer(out, np.int16).astype(np.float32) / 32768.0
+    """Decode to 16 kHz mono float32 via PyAV (bundled with faster-whisper).
 
+    The Actions runner has no ffmpeg binary; faster-whisper itself decodes
+    with av, so this is guaranteed available.
+    """
+    import av
 
-def write_wav(path: Path, audio: np.ndarray) -> None:
-    pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SR)
-        w.writeframes(pcm.tobytes())
+    with av.open(path) as container:
+        resampler = av.AudioResampler(format="fltp", layout="mono", rate=SR)
+        pieces = []
+        for frame in container.decode(audio=0):
+            for f in _frames(resampler.resample(frame)):
+                pieces.append(f.to_ndarray().reshape(-1))
+        # flush residual samples (best-effort; PyAV version dependent)
+        try:
+            for f in _frames(resampler.resample(None)):
+                pieces.append(f.to_ndarray().reshape(-1))
+        except Exception:
+            pass
+    if not pieces:
+        raise RuntimeError(f"no audio decoded from {path}")
+    return np.concatenate(pieces).astype(np.float32)
 
 
 def main() -> int:
@@ -59,8 +72,6 @@ def main() -> int:
     out_json = Path("script/narration.json")
     out_srt = Path("script/narration.srt")
     out_json.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path("/tmp/whisper_chunks")
-    tmp.mkdir(parents=True, exist_ok=True)
 
     full = load_audio(audio_path)
     total = len(full) / SR
@@ -85,10 +96,8 @@ def main() -> int:
     for i, s0 in enumerate(starts):
         s1 = min(s0 + CHUNK_SEC, total)
         seg = full[int(s0 * SR):int(s1 * SR)]
-        cpath = tmp / f"chunk_{i:03d}.wav"
-        write_wav(cpath, seg)
         segments, info = model.transcribe(
-            str(cpath),
+            seg,  # float32 @ 16kHz — faster-whisper accepts ndarray directly
             language="bn",
             word_timestamps=True,
             vad_filter=False,
