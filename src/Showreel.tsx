@@ -14,12 +14,15 @@ import { BEATS, Beat, FPS } from "./timeline";
 const stageSrc = (id: string) => staticFile(`assets/stages/${id}.svg`);
 const charSrc = (id: string) => staticFile(`assets/chars/${id}.svg`);
 
+/**
+ * NOTE: inside <Sequence>, useCurrentFrame() is LOCAL to the sequence
+ * (0 at beat.from). All timing below is beat-local.
+ */
 const Camera: React.FC<{
   beat: Beat;
   children: React.ReactNode;
 }> = ({ beat, children }) => {
-  const frame = useCurrentFrame();
-  const local = frame - beat.from;
+  const local = useCurrentFrame(); // beat-local
   const dur = Math.max(1, beat.until - beat.from);
   const t = Math.min(1, Math.max(0, local / dur));
   const scale = interpolate(t, [0, 1], [beat.cam.fromScale, beat.cam.toScale]);
@@ -40,16 +43,16 @@ const Character: React.FC<{
   beat: Beat;
   char: Beat["chars"][number];
 }> = ({ beat, char }) => {
-  const frame = useCurrentFrame();
+  const local = useCurrentFrame(); // beat-local
   const { fps } = useVideoConfig();
-  const local = frame - char.enter;
-  if (local < 0) return null;
-  // pop-in with spring-ish ease
-  const enterT = Math.min(1, local / (fps * 0.45));
+  // char.enter is absolute frame → convert to beat-local
+  const enterLocal = char.enter - beat.from;
+  const life = local - enterLocal;
+  if (life < 0) return null;
+  const enterT = Math.min(1, life / (fps * 0.45));
   const ease = 1 - Math.pow(1 - enterT, 3);
-  const opacity = Math.min(1, local / (fps * 0.25));
-  // gentle idle bob
-  const bob = Math.sin((frame / fps) * 1.4 + char.x * 10) * 4;
+  const opacity = Math.min(1, life / (fps * 0.25));
+  const bob = Math.sin((local / fps) * 1.4 + char.x * 10) * 4;
   const w = 440 * char.scale * 0.62;
   const h = 640 * char.scale * 0.62;
   return (
@@ -76,9 +79,8 @@ const Character: React.FC<{
 };
 
 const Caption: React.FC<{ beat: Beat }> = ({ beat }) => {
-  const frame = useCurrentFrame();
+  const local = useCurrentFrame(); // beat-local
   if (!beat.caption) return null;
-  const local = frame - beat.from;
   const dur = beat.until - beat.from;
   const fadeIn = Math.min(1, local / 12);
   const fadeOut = Math.min(1, Math.max(0, (dur - local) / 12));
@@ -89,24 +91,20 @@ const Caption: React.FC<{ beat: Beat }> = ({ beat }) => {
       style={{
         justifyContent: "flex-end",
         alignItems: "center",
-        paddingBottom: isTitle ? 0 : 64,
-        paddingTop: isTitle ? 0 : 0,
+        paddingBottom: isTitle ? 340 : 64,
       }}
     >
       <div
         style={{
           opacity,
-          background: isTitle
-            ? "transparent"
-            : "rgba(40, 32, 28, 0.72)",
-          color: isTitle ? "#f7f2e7" : "#f7f2e7",
+          background: isTitle ? "transparent" : "rgba(40, 32, 28, 0.72)",
+          color: "#f7f2e7",
           fontFamily:
             "'Noto Sans Bengali', 'Noto Sans', 'SolaimanLipi', sans-serif",
-          fontSize: isTitle ? 88 : 42,
+          fontSize: isTitle ? 92 : 42,
           fontWeight: isTitle ? 700 : 600,
           padding: isTitle ? 0 : "16px 44px",
           borderRadius: isTitle ? 0 : 18,
-          letterSpacing: isTitle ? 1 : 0,
           textAlign: "center",
           lineHeight: 1.35,
           maxWidth: "86%",
@@ -129,18 +127,13 @@ const BeatLayer: React.FC<{ beat: Beat }> = ({ beat }) => {
           <AbsoluteFill>
             <Img
               src={stageSrc(beat.stage)}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-              }}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
             />
             {beat.chars.map((c) => (
               <Character key={`${beat.id}-${c.id}-${c.enter}`} beat={beat} char={c} />
             ))}
           </AbsoluteFill>
         </Camera>
-        {/* vignette */}
         <AbsoluteFill
           style={{
             background:
@@ -162,13 +155,21 @@ const SfxLayer: React.FC = () => {
   return (
     <>
       {items.map((s, i) => (
-        <Sequence key={`${s.name}-${s.at}-${i}`} from={s.at} durationInFrames={FPS * 3} layout="none">
+        <Sequence
+          key={`${s.name}-${s.at}-${i}`}
+          from={s.at}
+          durationInFrames={FPS * 3}
+          layout="none"
+        >
           <Audio
             src={staticFile(`media/sfx/${s.name}.wav`)}
             volume={(f) =>
-              interpolate(f, [0, 8, Math.max(9, FPS * 2), FPS * 3], [0, 0.55, 0.35, 0], {
-                extrapolateRight: "clamp",
-              })
+              interpolate(
+                f,
+                [0, 8, Math.max(9, FPS * 2), FPS * 3],
+                [0, 0.5, 0.3, 0],
+                { extrapolateRight: "clamp" }
+              )
             }
           />
         </Sequence>
@@ -180,13 +181,12 @@ const SfxLayer: React.FC = () => {
 export const Showreel: React.FC = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: "#1a1512" }}>
-      {/* Narration — the timing authority (full track; showreel uses first 60s) */}
+      {/* Narration — timing authority (first 60s used by showreel duration) */}
       <Audio src={staticFile("media/Narration.mp3")} />
       {BEATS.map((b) => (
         <BeatLayer key={b.id} beat={b} />
       ))}
       <SfxLayer />
-      {/* film grain-free flat look: none. Subtle bottom gradient for captions. */}
     </AbsoluteFill>
   );
 };
