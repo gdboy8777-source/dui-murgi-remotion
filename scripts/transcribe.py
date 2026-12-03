@@ -29,14 +29,20 @@ def main() -> int:
     model = WhisperModel(
         "large-v3", device="cpu", compute_type="int8", cpu_threads=4
     )
+    # Orthography hint from the written script (semantic source of truth).
+    # VAD off: Silero was dropping ~30s speech windows on this recording.
+    hint = (
+        "দুই বউয়ের জন্য দুইটা মুরগি। আমাদের বাড়িতে এক ঈদে দুই বউয়ের জন্য "
+        "দুইটা মুরগি রান্না হয়েছিল। একটা বড়, একটা ছোট।"
+    )
     segments, info = model.transcribe(
         audio,
         language="bn",
         word_timestamps=True,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 400},
+        vad_filter=False,
         beam_size=5,
-        condition_on_previous_text=False,
+        condition_on_previous_text=True,
+        initial_prompt=hint,
         hotwords=None,
     )
 
