@@ -4,12 +4,23 @@ import {
   Audio,
   Img,
   Sequence,
+  continueRender,
+  delayRender,
   interpolate,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
 import { BEATS, Beat, FPS } from "./timeline";
+
+const bengaliFace = (weight: number, file: string) => `
+@font-face {
+  font-family: 'Noto Sans Bengali';
+  font-style: normal;
+  font-weight: ${weight};
+  font-display: block;
+  src: url('${staticFile(`fonts/${file}`)}') format('truetype');
+}`;
 
 const stageSrc = (id: string) => staticFile(`assets/stages/${id}.svg`);
 const charSrc = (id: string) => staticFile(`assets/chars/${id}.svg`);
@@ -179,8 +190,30 @@ const SfxLayer: React.FC = () => {
 };
 
 export const Showreel: React.FC = () => {
+  // Hold the first frame until bundled Bengali fonts are ready —
+  // headless Chromium on the runner has no system Bangla font.
+  const [fontHandle] = React.useState(() => delayRender("bengali-fonts"));
+  React.useEffect(() => {
+    const style = document.createElement("style");
+    style.textContent =
+      bengaliFace(400, "NotoSansBengali-400.ttf") +
+      bengaliFace(700, "NotoSansBengali-700.ttf");
+    document.head.appendChild(style);
+    Promise.all([
+      document.fonts.load('400 40px "Noto Sans Bengali"'),
+      document.fonts.load('700 92px "Noto Sans Bengali"'),
+    ])
+      .then(() => continueRender(fontHandle))
+      .catch(() => continueRender(fontHandle)); // never hang the render
+  }, [fontHandle]);
+
   return (
-    <AbsoluteFill style={{ backgroundColor: "#1a1512" }}>
+    <AbsoluteFill
+      style={{
+        backgroundColor: "#1a1512",
+        fontFamily: "'Noto Sans Bengali', sans-serif",
+      }}
+    >
       {/* Narration — timing authority (first 60s used by showreel duration) */}
       <Audio src={staticFile("media/Narration.mp3")} />
       {BEATS.map((b) => (
