@@ -1,2 +1,6 @@
-faster-whisper>=1.0.0
+# Official OpenAI Whisper — https://github.com/openai/whisper.git
+git+https://github.com/openai/whisper.git
+# PyAV for decoding (runner has no ffmpeg binary; whisper's load_audio needs it,
+# but we decode with av ourselves and pass ndarrays)
+av
 numpy

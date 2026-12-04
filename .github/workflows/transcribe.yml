@@ -15,7 +15,9 @@ concurrency:
 jobs:
   transcribe:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # openai/whisper large-v3 on CPU is slow (~2-4 min per 30s chunk);
+    # 33 chunks + 3GB model download needs generous headroom.
+    timeout-minutes: 240
     permissions:
       contents: write
     steps:
@@ -29,8 +31,16 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Install faster-whisper
-        run: pip install --quiet -r requirements.txt
+      - name: Cache Whisper model weights (large-v3 ~3GB)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/whisper
+          key: whisper-large-v3-weights
+
+      - name: Install CPU torch + openai/whisper
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet -r requirements.txt
 
       - name: Transcribe with timestamps
         run: python scripts/transcribe.py public/media/Narration.mp3

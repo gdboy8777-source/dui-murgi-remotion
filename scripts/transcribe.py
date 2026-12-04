@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Transcribe narration with word-level timestamps (Bengali) — v3 chunked.
+"""Transcribe narration with word-level timestamps (Bengali) — openai/whisper.
 
-v1: Silero VAD dropped ~30s speech windows.
-v2: vad off, but condition_on_previous_text drift still dropped 20-40s
-    windows (whisper "gives up" mid-recording and never recovers).
-v3: fixed 30s chunks with 5s overlap, each decoded independently
-    (no cross-chunk conditioning, no-speech checks disabled), then
-    merged by word midpoint ownership. Coverage is guaranteed.
+Uses the official OpenAI Whisper repo (https://github.com/openai/whisper.git).
+v4 = v3 chunking design (guaranteed coverage) on the official backend:
+  - Fixed 30s chunks with 5s overlap, each decoded independently
+    (condition_on_previous_text=False — no cross-chunk drift).
+  - no_speech_threshold raised beyond 1.0 so a window can never be
+    blanked as "silence" (probabilities are <= 1.0).
+  - Words merged by midpoint ownership of the overlapping regions.
+  - Audio decoded with PyAV (the runner has no ffmpeg binary; openai
+    whisper would need it only for file paths — we pass ndarrays).
 
 Outputs:
   script/narration.json  - segments + words, machine-readable timing source
@@ -17,12 +20,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from faster_whisper import WhisperModel
 
 SR = 16000
 CHUNK_SEC = 30.0
 STRIDE_SEC = 25.0  # overlap = 5s
-SENTENCE_GAP = 1.0  # seconds → new segment
+SENTENCE_GAP = 1.0  # seconds -> new segment
+MODEL_NAME = "large-v3"
 
 
 def ts_srt(t: float) -> str:
@@ -43,10 +46,10 @@ def _frames(result):
 
 
 def load_audio(path: str) -> np.ndarray:
-    """Decode to 16 kHz mono float32 via PyAV (bundled with faster-whisper).
+    """Decode to 16 kHz mono float32 via PyAV (bundled with whisper deps).
 
-    The Actions runner has no ffmpeg binary; faster-whisper itself decodes
-    with av, so this is guaranteed available.
+    The Actions runner has no ffmpeg binary; openai/whisper's load_audio
+    shells out to ffmpeg, so we decode ourselves and pass ndarrays instead.
     """
     import av
 
@@ -77,9 +80,9 @@ def main() -> int:
     total = len(full) / SR
     print(f"loaded {total:.2f}s of audio", flush=True)
 
-    model = WhisperModel(
-        "large-v3", device="cpu", compute_type="int8", cpu_threads=4
-    )
+    import whisper  # official openai/whisper — https://github.com/openai/whisper.git
+
+    model = whisper.load_model(MODEL_NAME)  # weights cached by workflow
     hint = (
         "দুই বউয়ের জন্য দুইটা মুরগি। আমাদের বাড়িতে এক ঈদে দুই বউয়ের জন্য "
         "দুইটা মুরগি রান্না হয়েছিল। একটা বড়, একটা ছোট।"
@@ -93,42 +96,53 @@ def main() -> int:
         k += 1
 
     all_words = []  # {start, end, word, chunk}
+    failures = []
     for i, s0 in enumerate(starts):
         s1 = min(s0 + CHUNK_SEC, total)
-        seg = full[int(s0 * SR):int(s1 * SR)]
-        segments, info = model.transcribe(
-            seg,  # float32 @ 16kHz — faster-whisper accepts ndarray directly
-            language="bn",
-            word_timestamps=True,
-            vad_filter=False,
-            beam_size=5,
-            condition_on_previous_text=False,  # no cross-chunk drift
-            initial_prompt=hint,
-            no_speech_threshold=None,          # never skip a chunk
-            compression_ratio_threshold=None,  # never discard for "loops"
-            log_prob_threshold=None,
-        )
+        seg = np.ascontiguousarray(full[int(s0 * SR):int(s1 * SR)])
+        try:
+            result = model.transcribe(
+                seg,  # float32 @ 16 kHz ndarray — no ffmpeg needed
+                language="bn",
+                word_timestamps=True,
+                condition_on_previous_text=False,  # no cross-chunk drift
+                initial_prompt=hint,
+                no_speech_threshold=1.1,  # >1.0 can never trigger — no window blanking
+            )
+        except Exception as e:  # keep going; coverage report will show it
+            failures.append((i, s0, s1, repr(e)))
+            print(f"chunk {i:03d} FAILED: {e!r}", flush=True)
+            continue
         n = 0
-        for s in segments:
-            for w in (s.words or []):
+        for s in result.get("segments", []):
+            for w in s.get("words") or []:
+                if w.get("start") is None or w.get("end") is None:
+                    continue
                 all_words.append({
-                    "start": round(w.start + s0, 3),
-                    "end": round(w.end + s0, 3),
-                    "word": w.word,
+                    "start": round(float(w["start"]) + s0, 3),
+                    "end": round(float(w["end"]) + s0, 3),
+                    "word": w["word"],
                     "chunk": i,
                 })
                 n += 1
         print(f"chunk {i:03d} [{s0:7.2f}->{s1:7.2f}] {n} words", flush=True)
 
+    if failures:
+        print(f"FAILED chunks: {failures}", flush=True)
+
     # ownership: boundary between chunk k and k+1 is midpoint of their overlap
     def owned(w, i):
         lo = 0.0 if i == 0 else i * STRIDE_SEC + (CHUNK_SEC - STRIDE_SEC) / 2
-        hi = total if i == len(starts) - 1 else (i + 1) * STRIDE_SEC + (CHUNK_SEC - STRIDE_SEC) / 2
+        hi = (
+            total
+            if i == len(starts) - 1
+            else (i + 1) * STRIDE_SEC + (CHUNK_SEC - STRIDE_SEC) / 2
+        )
         mid = (w["start"] + w["end"]) / 2
         return lo <= mid < hi
 
-    kept = [w for i, w in enumerate(all_words) if owned(w, w["chunk"])]
-    # safety: also drop exact duplicate midpoints (belt & braces)
+    kept = [w for w in all_words if owned(w, w["chunk"])]
+    # drop exact duplicates (belt & braces)
     seen = set()
     merged_words = []
     for w in sorted(kept, key=lambda x: (x["start"], x["end"])):
@@ -169,10 +183,10 @@ def main() -> int:
     prev = 0.0
     for s in out_segments:
         if s["start"] - prev > 2.0:
-            gaps.append((prev, s["start"]))
+            gaps.append((round(prev, 2), round(s["start"], 2)))
         prev = max(prev, s["end"])
     if total - prev > 2.0:
-        gaps.append((prev, total))
+        gaps.append((round(prev, 2), round(total, 2)))
     print(f"COVERAGE gaps>2s: {gaps if gaps else 'none'}", flush=True)
 
     data = {
@@ -180,8 +194,8 @@ def main() -> int:
         "language_probability": 1.0,
         "duration": round(total, 3),
         "audio": audio_path,
-        "model": "large-v3",
-        "method": "chunked-v3",
+        "model": MODEL_NAME,
+        "method": "chunked-v4-openai-whisper",
         "segments": out_segments,
     }
     out_json.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
